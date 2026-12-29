@@ -3,7 +3,7 @@ name: BloxVault reproducible build and tests
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, 'audit/ed25519-descriptor-fuzz' ]
 
 permissions:
   contents: read
