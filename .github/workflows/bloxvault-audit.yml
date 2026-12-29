@@ -1,0 +1,67 @@
+name: BloxVault reproducible build and tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cache/solana
+            program/target
+            tests/attacker/target
+          key: ${{ runner.os }}-bloxvault-${{ hashFiles('program/Cargo.lock', 'tests/attacker/Cargo.lock', 'package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-bloxvault-
+
+      - name: Install Solana SBF builder
+        run: |
+          cargo install cargo-build-sbf --version 4.2.0 --locked --force
+          cargo build-sbf --version
+
+      - name: Install exact JavaScript dependencies
+        run: npm ci
+
+      - name: Build BloxVault program for LiteSVM test network
+        run: npm run build
+
+      - name: Build CPI attacker program
+        run: npm run build:attacker
+
+      - name: Run repository tests
+        run: npm test
+
+      - name: Preserve compiled programs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bloxvault-sbf-test-binaries
+          path: |
+            program/target/deploy/bloxvault_v2.so
+            tests/attacker/target/deploy/attacker.so
+          if-no-files-found: warn
+          retention-days: 7
