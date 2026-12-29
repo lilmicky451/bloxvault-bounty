@@ -110,6 +110,24 @@ test('second vault at another bump: an order for one never runs on the other', a
 test('300 single-bit flips of a valid ML-DSA-44 signature, on chain: all refused', async()=>{ const o=order({destination:await newDest()}); const [e,x]=both(o); const b=balance(vault); for(let k=0;k<300;k++){ const data=x.data.slice(); const bit=Math.floor(k*2420*8/300)+(k%7); data[1+ORDER_LEN+(bit>>3)]^=1<<(bit&7); refused(await send(executor,[e,{...x,data}]),'BadSignature') } assert.equal(balance(vault),b); assert.ok((await send(executor,[e,x])).ok,'and the untouched one runs') })
 
 test('another program asks the System program to transfer from the vault: refused', async()=>{ const o=order({destination:await newDest()}); const x=await tryIt(wrap(both(o),4)); assert.equal(x.r.ok,false); assert.equal(x.moved,0n) })
+
+test('direct System transfer from the program-owned vault is refused without a vault signature', async()=>{
+  const destination = await newDest()
+  const data = new Uint8Array(12)
+  const view = new DataView(data.buffer)
+  view.setUint32(0, 2, true) // SystemInstruction::Transfer
+  view.setBigUint64(4, SOL / 10n, true)
+  const before = balance(vault)
+  const ix = {
+    programAddress: '11111111111111111111111111111111',
+    accounts: [{ address: vault, role: 2 }, { address: destination, role: 2 }],
+    data,
+  }
+  const result = await send(executor, [ix])
+  assert.equal(result.ok, false)
+  assert.match(result.err, /MissingRequiredSignature/)
+  assert.equal(balance(vault), before)
+})
 test('another program asks the System program to take over the vault: refused', async()=>{ const o=order({destination:await newDest()}); const x=await tryIt(wrap(both(o),5)); assert.equal(x.r.ok,false); assert.equal(x.moved,0n); assert.equal(svm.getAccount(vault).programAddress,program) })
 test('destination is the vault itself: nothing leaves', async()=>{ const o=order({destination:vault}); const b=balance(vault); const r=await send(executor,both(o)); assert.ok(balance(vault)>=b-FEE,'only the fee may leave') })
 test('random mutations of a valid transaction: the vault never loses a lamport it was not signed for', async()=>{
