@@ -15,6 +15,11 @@ import {
   readVault, decodeOrder, NETWORK, KIND, ERRORS, VAULT_LEN,
 } from '../sdk/index.mjs'
 
+/** Which build is under test: `npm test` checks devnet; `BLOXVAULT_NETWORK=mainnet npm test` checks mainnet. */
+const NET = NETWORK[process.env.BLOXVAULT_NETWORK ?? 'devnet']
+if (NET === undefined) throw new Error(`BLOXVAULT_NETWORK must be devnet or mainnet, got ${process.env.BLOXVAULT_NETWORK}`)
+const OTHER_NET = NET === NETWORK.mainnet ? NET : NETWORK.mainnet
+
 const SO = new URL('../program/target/deploy/bloxvault_v2.so', import.meta.url).pathname
 const SOL = 1_000_000_000n
 const ERR = Object.fromEntries(ERRORS.map((n, i) => [n, i]))
@@ -46,7 +51,7 @@ const state = v => readVault(svm.getAccount(v)?.data)
 const newDest = async () => (await generateKeyPairSigner()).address
 
 function order(over = {}) {
-  return encodeOrder({ network: NETWORK.devnet, program, vault, number: state(vault).next ?? 0n, expires: now() + 600n, kind: KIND.send, amount: SOL / 10n, fee: FEE, ...over })
+  return encodeOrder({ network: NET, program, vault, number: state(vault).next ?? 0n, expires: now() + 600n, kind: KIND.send, amount: SOL / 10n, fee: FEE, ...over })
 }
 /** Both signatures, as the owner makes them. */
 const both = (o, ml = mldsa, w = wallet) => executeIxs({ program, executor, order: o, mldsaSignature: signOrder(o, ml.secretKey), walletPublicKey: w.publicKey, walletSignature: signWallet(o, w.secret) })
@@ -217,7 +222,7 @@ test('an expired order: refused', async () => {
   refused(await send(executor, both(order({ destination: await newDest(), expires: now() - 1n }))), 'Expired')
 })
 
-test('an order for mainnet run on the devnet build: refused', async () => {
+test('an order for the other network is refused: refused', async () => {
   refused(await send(executor, both(order({ destination: await newDest(), network: NETWORK.mainnet }))), 'WrongNetwork')
 })
 
@@ -235,7 +240,7 @@ test('an order for more than 1 SOL is carried out: there is no limit per order',
   const ml = newKey(new Uint8Array(32).fill(55))
   const c = await makeVault(ml, wallet, 3n * SOL)
   const dest = await newDest()
-  const o = encodeOrder({ network: NETWORK.devnet, program, vault: c.vault, number: 0n, expires: now() + 600n, kind: KIND.send, destination: dest, amount: 2n * SOL, fee: FEE })
+  const o = encodeOrder({ network: NET, program, vault: c.vault, number: 0n, expires: now() + 600n, kind: KIND.send, destination: dest, amount: 2n * SOL, fee: FEE })
   const r = await send(executor, both(o, ml))
   assert.ok(r.ok, 'a 2 SOL order runs')
   assert.equal(svm.getBalance(dest), 2n * SOL)
@@ -243,7 +248,7 @@ test('an order for more than 1 SOL is carried out: there is no limit per order',
 
 test('an order for more than the vault holds above its rent: refused', async () => {
   const poor = await makeVault(newKey(new Uint8Array(32).fill(31)), wallet, SOL / 100n)
-  const o = encodeOrder({ network: NETWORK.devnet, program, vault: poor.vault, number: 0n, expires: now() + 600n, kind: KIND.send, destination: await newDest(), amount: SOL / 10n, fee: FEE })
+  const o = encodeOrder({ network: NET, program, vault: poor.vault, number: 0n, expires: now() + 600n, kind: KIND.send, destination: await newDest(), amount: SOL / 10n, fee: FEE })
   refused(await send(executor, executeIxs({ program, executor, order: o, mldsaSignature: signOrder(o, newKey(new Uint8Array(32).fill(31)).secretKey), walletPublicKey: wallet.publicKey, walletSignature: signWallet(o, wallet.secret) })), 'NotEnoughFunds')
 })
 
@@ -257,7 +262,7 @@ test('a close sends everything back and leaves a record; old orders stay refused
   const ml = newKey(new Uint8Array(32).fill(41))
   const c = await makeVault(ml, wallet, SOL / 2n)
   const dest = await newDest()
-  const mk = (n, over = {}) => encodeOrder({ network: NETWORK.devnet, program, vault: c.vault, number: n, expires: now() + 600n, kind: KIND.send, destination: dest, amount: SOL / 100n, fee: FEE, ...over })
+  const mk = (n, over = {}) => encodeOrder({ network: NET, program, vault: c.vault, number: n, expires: now() + 600n, kind: KIND.send, destination: dest, amount: SOL / 100n, fee: FEE, ...over })
   const run = o => send(executor, both(o, ml))
   const early = mk(1n)
   assert.ok((await run(mk(0n))).ok)
@@ -320,7 +325,7 @@ test('a send may leave exactly the rent, not one lamport less', async () => {
   const v = await makeVault(ml, wallet, 0n)
   const rent = svm.getBalance(v.vault)
   svm.airdrop(v.vault, lamports(SOL / 10n))
-  const mk = (n, amount) => encodeOrder({ network: NETWORK.devnet, program, vault: v.vault, number: n, expires: now() + 600n, kind: KIND.send, destination: executor.address, amount, fee: 0n })
+  const mk = (n, amount) => encodeOrder({ network: NET, program, vault: v.vault, number: n, expires: now() + 600n, kind: KIND.send, destination: executor.address, amount, fee: 0n })
   const extra = svm.getBalance(v.vault) - rent
   refused(await send(executor, both(mk(0n, extra + 1n), ml)), 'NotEnoughFunds')
   assert.ok((await send(executor, both(mk(0n, extra), ml))).ok)
@@ -341,7 +346,7 @@ test('close, then make the vault again and replay an old order in the same trans
   const ml = newKey(new Uint8Array(32).fill(53))
   const c = await makeVault(ml, wallet, SOL / 5n)
   const dest = await newDest()
-  const mk = (n, over = {}) => encodeOrder({ network: NETWORK.devnet, program, vault: c.vault, number: n, expires: now() + 600n, kind: KIND.send, destination: dest, amount: SOL / 100n, fee: FEE, ...over })
+  const mk = (n, over = {}) => encodeOrder({ network: NET, program, vault: c.vault, number: n, expires: now() + 600n, kind: KIND.send, destination: dest, amount: SOL / 100n, fee: FEE, ...over })
   const old = mk(0n)
   assert.ok((await send(executor, both(old, ml))).ok)
   const close = both(mk(1n, { kind: KIND.close, amount: 0n }), ml)
@@ -370,7 +375,7 @@ test('a close of a vault holding more than 1 SOL sends everything', async () => 
   const ml = newKey(new Uint8Array(32).fill(54))
   const c = await makeVault(ml, wallet, 3n * SOL)
   const dest = await newDest()
-  const o = encodeOrder({ network: NETWORK.devnet, program, vault: c.vault, number: 0n, expires: now() + 600n, kind: KIND.close, destination: dest, amount: 0n, fee: FEE })
+  const o = encodeOrder({ network: NET, program, vault: c.vault, number: 0n, expires: now() + 600n, kind: KIND.close, destination: dest, amount: 0n, fee: FEE })
   const held = svm.getBalance(c.vault)
   assert.ok((await send(executor, both(o, ml))).ok, 'the close runs')
   assert.ok(svm.getBalance(dest) > 3n * SOL - FEE - 1n, 'the destination got everything above the record rent')
