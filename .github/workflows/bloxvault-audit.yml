@@ -57,6 +57,14 @@ jobs:
       - name: Run repository tests
         run: npm test
 
+      - name: Build BloxVault program for mainnet
+        run: npm run build:mainnet
+
+      - name: Run repository tests against mainnet build
+        env:
+          BLOXVAULT_NETWORK: mainnet
+        run: npm test
+
       - name: Preserve compiled programs
         if: always()
         uses: actions/upload-artifact@v4
