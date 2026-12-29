@@ -85,6 +85,22 @@ function signedPair(destination, orderNumber = state().next) {
   return { order, ed, execute }
 }
 
+test('an arbitrary account cannot impersonate the Instructions sysvar', async () => {
+  const destination = (await generateKeyPairSigner()).address
+  const beforeBalance = balance(vault)
+  const beforeNext = state().next
+  const { ed, execute } = signedPair(destination)
+  const fakeSysvar = (await generateKeyPairSigner()).address
+  const accounts = execute.accounts.map((account, index) =>
+    index === 3 ? { ...account, address: fakeSysvar } : account,
+  )
+  const result = await send(executor, [ed, { ...execute, accounts }])
+  assert.equal(result.ok, false)
+  assert.equal(result.code, ERR.NoWalletSignature)
+  assert.equal(balance(vault), beforeBalance)
+  assert.equal(state().next, beforeNext)
+})
+
 test('descriptor index fields cannot be relaxed to explicit instruction index zero', async () => {
   const destination = (await generateKeyPairSigner()).address
   const beforeBalance = balance(vault)
