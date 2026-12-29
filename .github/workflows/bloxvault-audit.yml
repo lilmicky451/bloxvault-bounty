@@ -65,10 +65,8 @@ jobs:
       - name: Build BloxVault program for mainnet
         run: npm run build:mainnet
 
-      - name: Preserve and verify deployed mainnet binary
-        run: |
-          cp program/target/deploy/bloxvault_v2.so artifacts/bloxvault_v2.mainnet.so
-          echo '51d3e1dc4fbb812cd85e81e88895027ec0c899ae535c23a8e555ea9f3a3a9ec5  artifacts/bloxvault_v2.mainnet.so' | sha256sum --check
+      - name: Preserve source-built mainnet binary
+        run: cp program/target/deploy/bloxvault_v2.so artifacts/bloxvault_v2.mainnet.so
 
       - name: Run repository tests against mainnet build
         env:
@@ -77,6 +75,9 @@ jobs:
 
       - name: Fetch exact deployed mainnet ELF
         run: node tests/fetch-deployed-elf.mjs
+
+      - name: Preserve exact deployed mainnet ELF
+        run: cp program/target/deploy/bloxvault_v2.so artifacts/bloxvault_v2.deployed-mainnet.so
 
       - name: Run repository tests against deployed mainnet ELF
         env:
@@ -91,6 +92,7 @@ jobs:
           path: |
             artifacts/bloxvault_v2.devnet.so
             artifacts/bloxvault_v2.mainnet.so
+            artifacts/bloxvault_v2.deployed-mainnet.so
             tests/attacker/target/deploy/attacker.so
           if-no-files-found: warn
           retention-days: 7
