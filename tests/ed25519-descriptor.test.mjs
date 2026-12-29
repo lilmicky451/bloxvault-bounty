@@ -110,6 +110,28 @@ test('signature, key and message offsets must still describe a valid Ed25519 ins
   }
 })
 
+test('precompile cannot verify with an attacker key while the parser assumes the owner key is at the canonical offset', async () => {
+  const destination = (await generateKeyPairSigner()).address
+  const beforeBalance = balance(vault)
+  const beforeNext = state().next
+  const { order, ed, execute } = signedPair(destination)
+  const attacker = walletFromSecret(new Uint8Array(32).fill(93))
+  // Keep the real owner key at the canonical byte offset (16), but redirect the
+  // precompile's public-key descriptor to an attacker-controlled key appended later.
+  // A parser that hardcodes bytes 16..48 would trust the wrong signer.
+  const malicious = new Uint8Array(ed.data.length + 32)
+  malicious.set(ed.data)
+  const attackerKeyOffset = ed.data.length
+  malicious.set(attacker.publicKey, attackerKeyOffset)
+  malicious.set(signWallet(order, attacker.secret), 48)
+  setU16(malicious, 2, attackerKeyOffset)
+  const result = await send(executor, [{ ...ed, data: malicious }, execute])
+  assert.equal(result.ok, false, result.logs)
+  assert.equal(result.code, ERR.NoWalletSignature, result.logs)
+  assert.equal(balance(vault), beforeBalance)
+  assert.equal(state().next, beforeNext)
+})
+
 test('signature bytes may be relocated within the same Ed25519 instruction, but both cryptographic checks remain required', async () => {
   const destination = (await generateKeyPairSigner()).address
   const beforeBalance = balance(vault)
