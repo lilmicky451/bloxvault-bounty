@@ -1,0 +1,143 @@
+// Focused Ed25519 precompile descriptor tests against the real BloxVault SBF program in LiteSVM.
+// These tests vary descriptor offsets/indices while keeping the underlying wallet signature known-good.
+// They do not submit transactions to any public cluster.
+import { test, before } from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { LiteSVM, FailedTransactionMetadata } from 'litesvm'
+import {
+  generateKeyPairSigner, createTransactionMessage, setTransactionMessageFeePayerSigner, setTransactionMessageLifetimeUsingBlockhash,
+  setTransactionMessageConfig, appendTransactionMessageInstructions, signTransactionMessageWithSigners, pipe, lamports,
+} from '@solana/kit'
+import {
+  newKey, walletFromSecret, vaultFor, encodeOrder, signOrder, signWallet, walletMessage, ed25519Ix, createVaultIxs, executeIx,
+  readVault, NETWORK, KIND, ERRORS, SIGNATURE_LEN, ORDER_LEN,
+} from '../sdk/index.mjs'
+
+const SO = new URL('../program/target/deploy/bloxvault_v2.so', import.meta.url).pathname
+const SOL = 1_000_000_000n
+const FEE = 1_000_000n
+const ERR = Object.fromEntries(ERRORS.map((n, i) => [n, i]))
+
+let svm, program, payer, executor, wallet, ml, vault
+
+async function send(signer, ixs) {
+  const msg = pipe(
+    createTransactionMessage({ version: 1 }),
+    m => setTransactionMessageFeePayerSigner(signer, m),
+    m => setTransactionMessageLifetimeUsingBlockhash({ blockhash: svm.latestBlockhash(), lastValidBlockHeight: 0n }, m),
+    m => setTransactionMessageConfig({ computeUnitLimit: 1_400_000, loadedAccountsDataSizeLimit: 2_000_000 }, m),
+    m => appendTransactionMessageInstructions(ixs, m),
+  )
+  const res = svm.sendTransaction(await signTransactionMessageWithSigners(msg))
+  svm.expireBlockhash()
+  if (res instanceof FailedTransactionMetadata) {
+    const logs = res.meta().logs().join('\\n')
+    const m = logs.match(/custom program error: 0x([0-9a-f]+)/)
+    return { ok: false, code: m ? parseInt(m[1], 16) : null, logs }
+  }
+  return { ok: true, logs: res.logs().join('\\n') }
+}
+
+const balance = a => svm.getBalance(a) ?? 0n
+const state = () => readVault(svm.getAccount(vault)?.data)
+const now = () => svm.getClock().unixTimestamp
+const setU16 = (bytes, descriptorField, value) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setUint16(2 + 2 * descriptorField, value, true)
+
+before(async () => {
+  assert.ok(existsSync(SO), 'build the program first: npm run build')
+  svm = new LiteSVM()
+  program = (await generateKeyPairSigner()).address
+  svm.addProgramFromFile(program, SO)
+  payer = await generateKeyPairSigner()
+  executor = await generateKeyPairSigner()
+  svm.airdrop(payer.address, lamports(20n * SOL))
+  svm.airdrop(executor.address, lamports(20n * SOL))
+  wallet = walletFromSecret(new Uint8Array(32).fill(91))
+  ml = newKey(new Uint8Array(32).fill(92))
+  const derived = await vaultFor(program, ml.publicKey, wallet.publicKey)
+  vault = derived.vault
+  const made = await send(payer, createVaultIxs({
+    program, payer, vault, bump: derived.bump, mldsaPublicKey: ml.publicKey, walletPublicKey: wallet.publicKey,
+  }))
+  assert.ok(made.ok, made.logs)
+  svm.airdrop(vault, lamports(SOL))
+})
+
+function signedPair(destination, orderNumber = 0n) {
+  const order = encodeOrder({
+    network: NETWORK.devnet, program, vault, number: orderNumber, expires: now() + 600n,
+    kind: KIND.send, destination, amount: SOL / 10n, fee: FEE,
+  })
+  const ed = ed25519Ix({
+    walletPublicKey: wallet.publicKey,
+    walletSignature: signWallet(order, wallet.secret),
+    message: walletMessage(order),
+  })
+  const execute = executeIx({
+    program, executor, vault, destination, order, signature: signOrder(order, ml.secretKey),
+  })
+  return { order, ed, execute }
+}
+
+test('descriptor index fields cannot be relaxed to explicit instruction index zero', async () => {
+  const destination = (await generateKeyPairSigner()).address
+  const beforeBalance = balance(vault)
+  const beforeNext = state().next
+  const { ed, execute } = signedPair(destination)
+  for (const field of [1, 3, 6]) {
+    const changed = new Uint8Array(ed.data)
+    setU16(changed, field, 0)
+    const result = await send(executor, [{ ...ed, data: changed }, execute])
+    assert.equal(result.ok, false, `descriptor field ${field} unexpectedly accepted index zero`)
+    assert.equal(balance(vault), beforeBalance)
+    assert.equal(state().next, beforeNext)
+  }
+})
+
+test('signature, key and message offsets must still describe a valid Ed25519 instruction', async () => {
+  const destination = (await generateKeyPairSigner()).address
+  const beforeBalance = balance(vault)
+  const beforeNext = state().next
+  const { ed, execute } = signedPair(destination)
+  for (const [field, offset] of [[0, 0xffff], [2, 0xffff], [4, 0xffff]]) {
+    const changed = new Uint8Array(ed.data)
+    setU16(changed, field, offset)
+    const result = await send(executor, [{ ...ed, data: changed }, execute])
+    assert.equal(result.ok, false, `invalid descriptor offset in field ${field} unexpectedly accepted`)
+    assert.equal(balance(vault), beforeBalance)
+    assert.equal(state().next, beforeNext)
+  }
+})
+
+test('signature bytes may be relocated within the same Ed25519 instruction, but both cryptographic checks remain required', async () => {
+  const destination = (await generateKeyPairSigner()).address
+  const beforeBalance = balance(vault)
+  const { ed, execute } = signedPair(destination)
+  // The canonical SDK layout stores the signature at byte offset 48. Duplicate those exact 64 bytes
+  // at the end and point the precompile descriptor there. The program checks key/message fields,
+  // while Solana's precompile must still verify the signature at the descriptor's selected offset.
+  const signatureOffset = ed.data.length
+  const relocated = new Uint8Array(ed.data.length + 64)
+  relocated.set(ed.data)
+  relocated.set(ed.data.subarray(48, 112), signatureOffset)
+  setU16(relocated, 0, signatureOffset)
+  const result = await send(executor, [{ ...ed, data: relocated }, execute])
+  assert.ok(result.ok, result.logs)
+  assert.equal(beforeBalance - balance(vault), SOL / 10n + FEE)
+  assert.equal(state().next, 1n)
+  assert.equal(balance(destination), SOL / 10n)
+})
+
+test('a correct wallet descriptor cannot compensate for a missing ML-DSA signature', async () => {
+  const destination = (await generateKeyPairSigner()).address
+  const beforeBalance = balance(vault)
+  const { ed, execute } = signedPair(destination)
+  const badExecute = { ...execute, data: new Uint8Array(execute.data) }
+  badExecute.data.fill(0, 1 + ORDER_LEN)
+  const result = await send(executor, [ed, badExecute])
+  assert.equal(result.ok, false)
+  assert.equal(result.code, ERR.BadSignature)
+  assert.equal(balance(vault), beforeBalance)
+  assert.equal(state().next, 1n)
+})
