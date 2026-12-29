@@ -49,6 +49,11 @@ jobs:
       - name: Build BloxVault program for LiteSVM test network
         run: npm run build
 
+      - name: Preserve devnet program binary
+        run: |
+          mkdir -p artifacts
+          cp program/target/deploy/bloxvault_v2.so artifacts/bloxvault_v2.devnet.so
+
       - name: Build CPI attacker program
         run: npm run build:attacker     
       - name: Install Python ML-DSA cross-check dependency
@@ -59,6 +64,11 @@ jobs:
 
       - name: Build BloxVault program for mainnet
         run: npm run build:mainnet
+
+      - name: Preserve and verify deployed mainnet binary
+        run: |
+          cp program/target/deploy/bloxvault_v2.so artifacts/bloxvault_v2.mainnet.so
+          echo '51d3e1dc4fbb812cd85e81e88895027ec0c899ae535c23a8e555ea9f3a3a9ec5  artifacts/bloxvault_v2.mainnet.so' | sha256sum --check
 
       - name: Run repository tests against mainnet build
         env:
@@ -71,7 +81,8 @@ jobs:
         with:
           name: bloxvault-sbf-test-binaries
           path: |
-            program/target/deploy/bloxvault_v2.so
+            artifacts/bloxvault_v2.devnet.so
+            artifacts/bloxvault_v2.mainnet.so
             tests/attacker/target/deploy/attacker.so
           if-no-files-found: warn
           retention-days: 7
