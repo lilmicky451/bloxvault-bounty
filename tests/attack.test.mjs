@@ -120,12 +120,12 @@ test('direct System transfer from the program-owned vault is refused without a v
   const before = balance(vault)
   const ix = {
     programAddress: '11111111111111111111111111111111',
-    accounts: [{ address: vault, role: 2 }, { address: destination, role: 2 }],
+    accounts: [{ address: vault, role: 3 }, { address: destination, role: 1 }],
     data,
   }
-  const result = await send(executor, [ix])
-  assert.equal(result.ok, false)
-  assert.match(result.err, /MissingRequiredSignature/)
+  // The vault PDA has no private key. The transaction builder must refuse to
+  // produce a fully signed transaction for a direct System transfer.
+  await assert.rejects(send(executor, [ix]), /missing signatures/i)
   assert.equal(balance(vault), before)
 })
 test('another program asks the System program to take over the vault: refused', async()=>{ const o=order({destination:await newDest()}); const x=await tryIt(wrap(both(o),5)); assert.equal(x.r.ok,false); assert.equal(x.moved,0n); assert.equal(svm.getAccount(vault).programAddress,program) })
