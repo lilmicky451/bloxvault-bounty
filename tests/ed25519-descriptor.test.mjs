@@ -14,6 +14,11 @@ import {
   readVault, NETWORK, KIND, ORDER_LEN, ERRORS,
 } from '../sdk/index.mjs'
 
+/** Which build is under test: `npm test` checks devnet; `BLOXVAULT_NETWORK=mainnet npm test` checks mainnet. */
+const NET = NETWORK[process.env.BLOXVAULT_NETWORK ?? 'devnet']
+if (NET === undefined) throw new Error(`BLOXVAULT_NETWORK must be devnet or mainnet, got ${process.env.BLOXVAULT_NETWORK}`)
+const OTHER_NET = NET === NETWORK.mainnet ? NET : NETWORK.mainnet
+
 const SO = new URL('../program/target/deploy/bloxvault_v2.so', import.meta.url).pathname
 const SOL = 1_000_000_000n
 const FEE = 1_000_000n
@@ -66,7 +71,7 @@ before(async () => {
 
 function signedPair(destination, orderNumber = state().next) {
   const order = encodeOrder({
-    network: NETWORK.devnet, program, vault, number: orderNumber, expires: now() + 600n,
+    network: NET, program, vault, number: orderNumber, expires: now() + 600n,
     kind: KIND.send, destination, amount: SOL / 10n, fee: FEE,
   })
   const ed = ed25519Ix({
