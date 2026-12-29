@@ -17,6 +17,11 @@ import {
 } from '../sdk/index.mjs'
 import { programDataAddressOf, upgradeAuthorityOf } from '../sdk/immutable.mjs'
 
+/** Which build is under test: `npm test` checks devnet; `BLOXVAULT_NETWORK=mainnet npm test` checks mainnet. */
+const NET = NETWORK[process.env.BLOXVAULT_NETWORK ?? 'devnet']
+if (NET === undefined) throw new Error(`BLOXVAULT_NETWORK must be devnet or mainnet, got ${process.env.BLOXVAULT_NETWORK}`)
+const OTHER_NET = NET === NETWORK.mainnet ? NETWORK.devnet : NETWORK.mainnet
+
 const SO = new URL('../program/target/deploy/bloxvault_v2.so', import.meta.url).pathname
 const REF = new URL('./crosscheck/mldsa_ref.py', import.meta.url).pathname
 const SOL = 1_000_000_000n
@@ -49,7 +54,7 @@ const balance = a => svm.getBalance(a) ?? 0n
 const now = () => svm.getClock().unixTimestamp
 const state = v => readVault(svm.getAccount(v)?.data)
 const newDest = async () => (await generateKeyPairSigner()).address
-const order = (over = {}) => encodeOrder({ network: NETWORK.devnet, program, vault, number: state(vault).next ?? 0n, expires: now() + 600n, kind: KIND.send, amount: SOL / 10n, fee: FEE, ...over })
+const order = (over = {}) => encodeOrder({ network: NET, program, vault, number: state(vault).next ?? 0n, expires: now() + 600n, kind: KIND.send, amount: SOL / 10n, fee: FEE, ...over })
 
 async function makeVault(publicKey, w, fund = 3n * SOL) {
   const { vault: v, bump: b } = await vaultFor(program, publicKey, w.publicKey)
@@ -90,7 +95,7 @@ test('a signature from an independent ML-DSA-44 implementation (dilithium-py) is
   const w = walletFromSecret(new Uint8Array(32).fill(21))
   const { vault: v } = await makeVault(unhex(k.pk), w)
   const dest = await newDest()
-  const o = encodeOrder({ network: NETWORK.devnet, program, vault: v, number: 0n, expires: now() + 600n, kind: KIND.send, destination: dest, amount: SOL / 10n, fee: FEE })
+  const o = encodeOrder({ network: NET, program, vault: v, number: 0n, expires: now() + 600n, kind: KIND.send, destination: dest, amount: SOL / 10n, fee: FEE })
   const sig = unhex(ref('sign', k.sk, hex(o)))
   assert.equal(sig.length, SIGNATURE_LEN)
   const r = await send(executor, executeIxs({ program, executor, order: o, mldsaSignature: sig, walletPublicKey: w.publicKey, walletSignature: signWallet(o, w.secret) }))
@@ -100,7 +105,7 @@ test('a signature from an independent ML-DSA-44 implementation (dilithium-py) is
   assert.ok(r.cu < 1_000_000, `too close to the limit: ${r.cu}`)
 
   // The same key, a signature made with a context string, which FIPS 204 signs differently: refused.
-  const o2 = encodeOrder({ network: NETWORK.devnet, program, vault: v, number: 1n, expires: now() + 600n, kind: KIND.send, destination: dest, amount: SOL / 10n, fee: FEE })
+  const o2 = encodeOrder({ network: NET, program, vault: v, number: 1n, expires: now() + 600n, kind: KIND.send, destination: dest, amount: SOL / 10n, fee: FEE })
   const wrongCtx = unhex(ref('sign', k.sk, hex(o2), hex(new TextEncoder().encode('x'))))
   const r2 = await send(executor, executeIxs({ program, executor, order: o2, mldsaSignature: wrongCtx, walletPublicKey: w.publicKey, walletSignature: signWallet(o2, w.secret) }))
   assert.equal(r2.ok, false)
@@ -188,7 +193,7 @@ test('a vault that is not locked yet, or already closed: nothing can be taken fr
   const { vault: v, bump: b } = await vaultFor(program, m.publicKey, w.publicKey)
   svm.airdrop(v, lamports(2n * SOL))                    // SOL sent to the address before the vault exists
   const dest = await newDest()
-  const o = encodeOrder({ network: NETWORK.devnet, program, vault: v, number: 0n, expires: now() + 600n, kind: KIND.send, destination: dest, amount: SOL / 10n, fee: FEE })
+  const o = encodeOrder({ network: NET, program, vault: v, number: 0n, expires: now() + 600n, kind: KIND.send, destination: dest, amount: SOL / 10n, fee: FEE })
   const tryOrder = () => send(executor, [
     ed25519Ix({ walletPublicKey: w.publicKey, walletSignature: signWallet(o, w.secret), message: walletMessage(o) }),
     executeIx({ program, executor, vault: v, destination: dest, order: o, signature: new Uint8Array(SIGNATURE_LEN) }),
@@ -201,11 +206,11 @@ test('a vault that is not locked yet, or already closed: nothing can be taken fr
   assert.equal(r.ok, false); assert.equal(r.code, ERR.BadSignature)
   assert.equal(balance(dest), 0n)
   // close it properly with both signatures, then try the wallet key alone on what is left
-  const c = encodeOrder({ network: NETWORK.devnet, program, vault: v, number: 0n, expires: now() + 600n, kind: KIND.close, destination: dest, amount: 0n, fee: FEE })
+  const c = encodeOrder({ network: NET, program, vault: v, number: 0n, expires: now() + 600n, kind: KIND.close, destination: dest, amount: 0n, fee: FEE })
   // send most of it out first, then close
-  const s1 = encodeOrder({ network: NETWORK.devnet, program, vault: v, number: 0n, expires: now() + 600n, kind: KIND.send, destination: dest, amount: SOL - FEE, fee: FEE })
+  const s1 = encodeOrder({ network: NET, program, vault: v, number: 0n, expires: now() + 600n, kind: KIND.send, destination: dest, amount: SOL - FEE, fee: FEE })
   assert.ok((await send(executor, executeIxs({ program, executor, order: s1, mldsaSignature: signOrder(s1, m.secretKey), walletPublicKey: w.publicKey, walletSignature: signWallet(s1, w.secret) }))).ok)
-  const c2 = encodeOrder({ network: NETWORK.devnet, program, vault: v, number: 1n, expires: now() + 600n, kind: KIND.close, destination: dest, amount: 0n, fee: FEE })
+  const c2 = encodeOrder({ network: NET, program, vault: v, number: 1n, expires: now() + 600n, kind: KIND.close, destination: dest, amount: 0n, fee: FEE })
   assert.ok((await send(executor, executeIxs({ program, executor, order: c2, mldsaSignature: signOrder(c2, m.secretKey), walletPublicKey: w.publicKey, walletSignature: signWallet(c2, w.secret) }))).ok)
   assert.equal(state(v).state, 'closed')
   svm.airdrop(v, lamports(SOL))                         // SOL sent to a closed vault: still only the two keys can ever move it
@@ -242,7 +247,7 @@ test('an attacker holding a fully signed order and the public wallet key can not
   const attacker = await generateKeyPairSigner(); svm.airdrop(attacker.address, lamports(SOL / 100n))
   const d1 = await newDest(), d2 = await newDest(), evil = attacker.address
   const next = () => state(v).next
-  const ord = (o = {}) => encodeOrder({ network: NETWORK.devnet, program, vault: v, number: next(), expires: now() + 600n, kind: KIND.send, destination: d1, amount: SOL / 100n, fee: FEE, ...o })
+  const ord = (o = {}) => encodeOrder({ network: NET, program, vault: v, number: next(), expires: now() + 600n, kind: KIND.send, destination: d1, amount: SOL / 100n, fee: FEE, ...o })
   const ixs = (o, sig, dest) => [
     ed25519Ix({ walletPublicKey: w.publicKey, walletSignature: signWallet(o, w.secret), message: walletMessage(o) }),
     executeIx({ program, executor: attacker, vault: v, destination: dest ?? decodeOrder(o).destination, order: o, signature: sig }),

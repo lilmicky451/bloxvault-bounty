@@ -13,6 +13,11 @@ import {
   readVault, NETWORK, KIND, ERRORS, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, ORDER_LEN,
 } from '../sdk/index.mjs'
 
+/** Which build is under test: `npm test` checks devnet; `BLOXVAULT_NETWORK=mainnet npm test` checks mainnet. */
+const NET = NETWORK[process.env.BLOXVAULT_NETWORK ?? 'devnet']
+if (NET === undefined) throw new Error(`BLOXVAULT_NETWORK must be devnet or mainnet, got ${process.env.BLOXVAULT_NETWORK}`)
+const OTHER_NET = NET === NETWORK.mainnet ? NETWORK.devnet : NETWORK.mainnet
+
 const SO = new URL('../program/target/deploy/bloxvault_v2.so', import.meta.url).pathname
 const SOL = 1_000_000_000n
 const UNIT = 1_000_000n // 6 decimals
@@ -85,7 +90,7 @@ before(async () => {
   svm.airdrop(executor.address, lamports(10n * SOL))
 })
 
-const orderFor = (v, f = {}) => encodeOrder({ network: NETWORK.devnet, program, vault: v.vault, number: 0n, expires: now() + 600n, kind: KIND.send, amount: SOL / 10n, fee: 1_000_000n, burnMint: v.mint, burn: 690n * UNIT, ...f })
+const orderFor = (v, f = {}) => encodeOrder({ network: NET, program, vault: v.vault, number: 0n, expires: now() + 600n, kind: KIND.send, amount: SOL / 10n, fee: 1_000_000n, burnMint: v.mint, burn: 690n * UNIT, ...f })
 const accountsOf = (v, extra = {}) => ({ vaultToken: v.vaultToken, tokenProgram: v.tokenProgram, ...extra })
 /** Both signatures, as the owner makes them, and the burn accounts the executor adds. */
 const run = (v, o, { burnAccounts = accountsOf(v), destinationToken = null } = {}) =>
@@ -235,4 +240,77 @@ test('app rules: fee 0.001 SOL + 0.1%, burn 69, first deposit 690, warn at 207',
   assert.equal(V.appFee(0n), 1_000_000n)
   assert.equal(V.appBurn(6), 69_000_000n)
   assert.deepEqual(V.appTokenLimits(6), { firstDeposit: 690_000_000n, topUpWarning: 207_000_000n })
+})
+
+
+test('Token-2022 transfer-hook close without hook accounts fails atomically after the burn', async () => {
+  const ml = newKey(new Uint8Array(32).fill(41))
+  const { vault, bump } = await vaultFor(program, ml.publicKey, wallet.publicKey)
+  const made = await send(payer, createVaultIxs({ program, payer, vault, bump, mldsaPublicKey: ml.publicKey, walletPublicKey: wallet.publicKey }))
+  assert.ok(made.ok, made.logs)
+  svm.airdrop(vault, lamports(SOL / 2n))
+
+  const mint = (await generateKeyPairSigner()).address
+  const hookProgram = (await generateKeyPairSigner()).address
+  // Token-2022 mint base (82 bytes), account-type/padding region, then TransferHook TLV:
+  // extension type 14, length 64, optional authority (None), and the hook program id.
+  const mintData = new Uint8Array(234)
+  new DataView(mintData.buffer).setBigUint64(36, 1_000_000_000n * UNIT, true)
+  mintData[44] = 6
+  mintData[45] = 1
+  mintData[165] = 1 // AccountType::Mint
+  new DataView(mintData.buffer).setUint16(166, 14, true) // ExtensionType::TransferHook
+  new DataView(mintData.buffer).setUint16(168, 64, true)
+  mintData.set(enc.encode(hookProgram), 202)
+  svm.setAccount({ address: mint, lamports: lamports(SOL / 100n), data: mintData, programAddress: TOKEN_2022_PROGRAM, executable: false, space: 234n })
+
+  const makeHookTokenAccount = (address, owner, amount) => {
+    // Base token account plus TransferHookAccount TLV (extension type 15, one-byte bool).
+    const data = new Uint8Array(171)
+    data.set(enc.encode(mint), 0)
+    data.set(enc.encode(owner), 32)
+    new DataView(data.buffer).setBigUint64(64, amount, true)
+    data[108] = 1
+    data[165] = 2 // AccountType::Account
+    new DataView(data.buffer).setUint16(166, 15, true) // ExtensionType::TransferHookAccount
+    new DataView(data.buffer).setUint16(168, 1, true)
+    data[170] = 0
+    svm.setAccount({ address, lamports: lamports(2_039_280n), data, programAddress: TOKEN_2022_PROGRAM, executable: false, space: 171n })
+  }
+
+  const vaultToken = (await generateKeyPairSigner()).address
+  const dest = (await generateKeyPairSigner()).address
+  const destToken = (await generateKeyPairSigner()).address
+  makeHookTokenAccount(vaultToken, vault, 6900n * UNIT)
+  makeHookTokenAccount(destToken, dest, 0n)
+
+  const v = { ml, vault, mint, vaultToken, tokenProgram: TOKEN_2022_PROGRAM }
+  const order = orderFor(v, { destination: dest, kind: KIND.close, amount: 0n })
+  const vaultBefore = balance(vault)
+  const supplyBefore = supply(mint)
+  const result = await run(v, order, { destinationToken: destToken })
+
+  assert.equal(result.ok, false, 'hook-enabled transfer must fail when its required hook accounts are omitted')
+  assert.equal(tokens(vaultToken), 6900n * UNIT, 'the earlier token burn must roll back')
+  assert.equal(tokens(destToken), 0n, 'no tokens reach the destination')
+  assert.equal(supply(mint), supplyBefore, 'mint supply is unchanged after rollback')
+  assert.equal(balance(vault), vaultBefore, 'SOL in the vault is unchanged')
+  assert.equal(balance(dest), 0n, 'no SOL reaches the destination')
+  assert.equal(nextNumber(vault), 0n, 'the order number rolls back')
+})
+
+
+test('closing with zero burn leaves an empty vault token account open', async () => {
+  const v = await setup(TOKEN_2022_PROGRAM, 42, 0n)
+  const dest = (await generateKeyPairSigner()).address
+  const order = orderFor(v, {
+    destination: dest, kind: KIND.close, amount: 0n,
+    burn: 0n, burnMint: null,
+  })
+  const r = await run(v, order, { burnAccounts: null })
+  assert.ok(r.ok, r.logs)
+  assert.equal(balance(dest) > 0n, true, 'SOL vault closes')
+  assert.equal(svm.getAccount(v.vault).data.length, 16, 'vault becomes a closed record')
+  assert.equal(tokens(v.vaultToken), 0n, 'token account remains empty')
+  assert.equal(svm.getAccount(v.vaultToken)?.data?.length, 165, 'but token account is not closed')
 })
