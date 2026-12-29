@@ -292,6 +292,8 @@ fn execute(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> Progra
         prepared.verify(order, signature).map_err(|_| Fail::BadSignature)?;
         hash.copy_from_slice(&bytes[HASH..HASH + 32]);
         bump = bytes[BUMP];
+        // Revalidate the PDA before deriving signer seeds or moving any assets.
+        check_address(program_id, vault, &hash, bump)?;
         // Used up: the same order can never run again.
         let after = number.checked_add(1).ok_or(Fail::BadOrder)?;
         bytes[NEXT..NEXT + 8].copy_from_slice(&after.to_le_bytes());
