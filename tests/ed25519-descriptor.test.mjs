@@ -11,13 +11,12 @@ import {
 } from '@solana/kit'
 import {
   newKey, walletFromSecret, vaultFor, encodeOrder, signOrder, signWallet, walletMessage, ed25519Ix, createVaultIxs, executeIx,
-  readVault, NETWORK, KIND, ERRORS, SIGNATURE_LEN, ORDER_LEN,
+  readVault, NETWORK, KIND, ORDER_LEN,
 } from '../sdk/index.mjs'
 
 const SO = new URL('../program/target/deploy/bloxvault_v2.so', import.meta.url).pathname
 const SOL = 1_000_000_000n
 const FEE = 1_000_000n
-const ERR = Object.fromEntries(ERRORS.map((n, i) => [n, i]))
 
 let svm, program, payer, executor, wallet, ml, vault
 
@@ -139,4 +138,21 @@ test('a correct wallet descriptor cannot compensate for a missing ML-DSA signatu
   assert.equal(result.ok, false)
   assert.equal(balance(vault), beforeBalance)
   assert.equal(state().next, 1n)
+})
+
+test('signature descriptor cannot be redirected into the header, public key or message bytes', async () => {
+  const destination = (await generateKeyPairSigner()).address
+  const beforeBalance = balance(vault)
+  const beforeNext = state().next
+  const { ed, execute } = signedPair(destination)
+  // These offsets point at descriptor/header bytes, the wallet public key, or the message.
+  // None contains the valid Ed25519 signature for the signed order.
+  for (const offset of [0, 16, 112, 0xffff]) {
+    const changed = new Uint8Array(ed.data)
+    setU16(changed, 0, offset)
+    const result = await send(executor, [{ ...ed, data: changed }, execute])
+    assert.equal(result.ok, false, `signature offset ${offset} unexpectedly accepted`)
+    assert.equal(balance(vault), beforeBalance)
+    assert.equal(state().next, beforeNext)
+  }
 })
