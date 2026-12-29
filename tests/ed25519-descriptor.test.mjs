@@ -203,3 +203,59 @@ test('signature descriptor cannot be redirected into the header, public key or m
     assert.equal(state().next, beforeNext)
   }
 })
+
+
+test('overlapping public-key and message regions cannot satisfy both wallet checks', async () => {
+  const destination = (await generateKeyPairSigner()).address
+  const beforeBalance = balance(vault)
+  const beforeNext = state().next
+  const { ed, execute } = signedPair(destination)
+
+  // The parser independently compares the selected key and message bytes.
+  // Pointing either field at the other region must fail even though the
+  // Ed25519 precompile still receives a structurally valid instruction.
+  for (const [field, offset] of [[2, 112], [4, 16]]) {
+    const changed = new Uint8Array(ed.data)
+    setU16(changed, field, offset)
+    const result = await send(executor, [{ ...ed, data: changed }, execute])
+    assert.equal(result.ok, false)
+    assert.equal(result.code, ERR.NoWalletSignature)
+    assert.equal(balance(vault), beforeBalance)
+    assert.equal(state().next, beforeNext)
+  }
+})
+
+test('two valid Ed25519 descriptors are not accepted as a substitute for the required single descriptor', async () => {
+  const destination = (await generateKeyPairSigner()).address
+  const beforeBalance = balance(vault)
+  const beforeNext = state().next
+  const { ed, execute } = signedPair(destination)
+
+  // Duplicate the valid descriptor and its payload. Both signatures are
+  // valid, but BloxVault explicitly requires count == 1.
+  const data = new Uint8Array(ed.data.length + 14)
+  data[0] = 2
+  data[1] = ed.data[1]
+  data.set(ed.data.subarray(2, 16), 2)
+  data.set(ed.data.subarray(2, 16), 16)
+  data.set(ed.data.subarray(16), 30)
+
+  const shifted = new DataView(data.buffer)
+  const sigOffset = 48 + 14
+  const keyOffset = 16 + 14
+  const msgOffset = 112 + 14
+  for (const base of [2, 16]) {
+    shifted.setUint16(base, sigOffset, true)
+    shifted.setUint16(base + 2, 0xffff, true)
+    shifted.setUint16(base + 4, keyOffset, true)
+    shifted.setUint16(base + 6, 0xffff, true)
+    shifted.setUint16(base + 8, msgOffset, true)
+    shifted.setUint16(base + 10, ed.data.length - 112, true)
+    shifted.setUint16(base + 12, 0xffff, true)
+  }
+
+  const result = await send(executor, [{ ...ed, data }, execute])
+  assert.equal(result.ok, false)
+  assert.equal(balance(vault), beforeBalance)
+  assert.equal(state().next, beforeNext)
+})
