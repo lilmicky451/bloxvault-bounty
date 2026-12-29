@@ -50,11 +50,10 @@ jobs:
         run: npm run build
 
       - name: Build CPI attacker program
-        run: npm run build:attacker
+        run: npm run build:attacker     
       - name: Install Python ML-DSA cross-check dependency
         run: |
-          python3 -m pip install --upgrade pip
-          python3 -m pip install dilithium-py==1.5.1
+          sudo python3 -m pip install --break-system-packages dilithium-py==1.5.1
       - name: Run repository tests
         run: npm test
 
