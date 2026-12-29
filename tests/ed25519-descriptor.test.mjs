@@ -113,6 +113,7 @@ test('signature, key and message offsets must still describe a valid Ed25519 ins
 test('signature bytes may be relocated within the same Ed25519 instruction, but both cryptographic checks remain required', async () => {
   const destination = (await generateKeyPairSigner()).address
   const beforeBalance = balance(vault)
+  const beforeNext = state().next
   const { ed, execute } = signedPair(destination)
   // The canonical SDK layout stores the signature at byte offset 48. Duplicate those exact 64 bytes
   // at the end and point the precompile descriptor there. The program checks key/message fields,
@@ -125,13 +126,14 @@ test('signature bytes may be relocated within the same Ed25519 instruction, but 
   const result = await send(executor, [{ ...ed, data: relocated }, execute])
   assert.ok(result.ok, result.logs)
   assert.equal(beforeBalance - balance(vault), SOL / 10n + FEE)
-  assert.equal(state().next, 1n)
+  assert.equal(state().next, beforeNext + 1n)
   assert.equal(balance(destination), SOL / 10n)
 })
 
 test('a correct wallet descriptor cannot compensate for a missing ML-DSA signature', async () => {
   const destination = (await generateKeyPairSigner()).address
   const beforeBalance = balance(vault)
+  const beforeNext = state().next
   const { ed, execute } = signedPair(destination)
   const badExecute = { ...execute, data: new Uint8Array(execute.data) }
   badExecute.data.fill(0, 1 + ORDER_LEN)
@@ -139,7 +141,7 @@ test('a correct wallet descriptor cannot compensate for a missing ML-DSA signatu
   assert.equal(result.ok, false)
   assert.equal(result.code, ERR.BadSignature, result.logs)
   assert.equal(balance(vault), beforeBalance)
-  assert.equal(state().next, 1n)
+  assert.equal(state().next, beforeNext)
 })
 
 test('signature descriptor cannot be redirected into the header, public key or message bytes', async () => {
