@@ -298,3 +298,19 @@ test('Token-2022 transfer-hook close without hook accounts fails atomically afte
   assert.equal(balance(dest), 0n, 'no SOL reaches the destination')
   assert.equal(nextNumber(vault), 0n, 'the order number rolls back')
 })
+
+
+test('closing with zero burn leaves an empty vault token account open', async () => {
+  const v = await setup(TOKEN_2022_PROGRAM, 42, 0n)
+  const dest = (await generateKeyPairSigner()).address
+  const order = orderFor(v, {
+    destination: dest, kind: KIND.close, amount: 0n,
+    burn: 0n, burnMint: null,
+  })
+  const r = await run(v, order, { burnAccounts: null })
+  assert.ok(r.ok, r.logs)
+  assert.equal(balance(dest) > 0n, true, 'SOL vault closes')
+  assert.equal(svm.getAccount(v.vault).data.length, 16, 'vault becomes a closed record')
+  assert.equal(tokens(v.vaultToken), 0n, 'token account remains empty')
+  assert.equal(svm.getAccount(v.vaultToken)?.data?.length, 165, 'but token account is not closed')
+})
