@@ -63,7 +63,7 @@ before(async () => {
   svm.airdrop(vault, lamports(SOL))
 })
 
-function signedPair(destination, orderNumber = 0n) {
+function signedPair(destination, orderNumber = state().next) {
   const order = encodeOrder({
     network: NETWORK.devnet, program, vault, number: orderNumber, expires: now() + 600n,
     kind: KIND.send, destination, amount: SOL / 10n, fee: FEE,
