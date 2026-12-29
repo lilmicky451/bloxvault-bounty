@@ -75,6 +75,14 @@ jobs:
           BLOXVAULT_NETWORK: mainnet
         run: npm test
 
+      - name: Fetch exact deployed mainnet ELF
+        run: node tests/fetch-deployed-elf.mjs
+
+      - name: Run repository tests against deployed mainnet ELF
+        env:
+          BLOXVAULT_NETWORK: mainnet
+        run: npm test
+
       - name: Preserve compiled programs
         if: always()
         uses: actions/upload-artifact@v4
