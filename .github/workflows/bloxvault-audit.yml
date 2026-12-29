@@ -82,6 +82,7 @@ jobs:
       - name: Run repository tests against deployed mainnet ELF
         env:
           BLOXVAULT_NETWORK: mainnet
+          BLOXVAULT_DEPLOYED_ELF: '1'
         run: npm test
 
       - name: Preserve compiled programs
