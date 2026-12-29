@@ -80,9 +80,16 @@ before(async () => {
 
 
 const ATK=new URL('./attacker/target/deploy/attacker.so', import.meta.url).pathname
-let atk
-test('setup attacker', async()=>{ atk=(await generateKeyPairSigner()).address; svm.addProgramFromFile(atk, ATK) })
-const wrap=(ixs,mode)=>{ const e=ixs[ixs.length-1]; const data=new Uint8Array(1+e.data.length); data[0]=mode; data.set(e.data,1)
+let atk, attackerLoaded = false
+test('setup attacker', async()=>{
+  assert.ok(existsSync(ATK), 'attacker program is missing; run npm run build:attacker')
+  atk=(await generateKeyPairSigner()).address
+  svm.addProgramFromFile(atk, ATK)
+  attackerLoaded = true
+})
+const wrap=(ixs,mode)=>{
+  assert.ok(attackerLoaded, 'attacker program did not load; refusing to run Solana security assertions')
+  const e=ixs[ixs.length-1]; const data=new Uint8Array(1+e.data.length); data[0]=mode; data.set(e.data,1)
   return [...ixs.slice(0,-1), {programAddress:atk, accounts:[{address:program,role:0}, ...e.accounts, {address:'11111111111111111111111111111111',role:0}], data}] }
 const tryIt=async(ixs)=>{ const b=balance(vault), n=state(vault).next; const r=await send(executor,ixs); return {r, moved:b-balance(vault), n:state(vault).next-n} }
 const wrongKey=newKey(new Uint8Array(32).fill(99))
