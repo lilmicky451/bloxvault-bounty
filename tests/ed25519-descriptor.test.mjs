@@ -11,12 +11,13 @@ import {
 } from '@solana/kit'
 import {
   newKey, walletFromSecret, vaultFor, encodeOrder, signOrder, signWallet, walletMessage, ed25519Ix, createVaultIxs, executeIx,
-  readVault, NETWORK, KIND, ORDER_LEN,
+  readVault, NETWORK, KIND, ORDER_LEN, ERRORS,
 } from '../sdk/index.mjs'
 
 const SO = new URL('../program/target/deploy/bloxvault_v2.so', import.meta.url).pathname
 const SOL = 1_000_000_000n
 const FEE = 1_000_000n
+const ERR = Object.fromEntries(ERRORS.map((name, index) => [name, index]))
 
 let svm, program, payer, executor, wallet, ml, vault
 
@@ -136,6 +137,7 @@ test('a correct wallet descriptor cannot compensate for a missing ML-DSA signatu
   badExecute.data.fill(0, 1 + ORDER_LEN)
   const result = await send(executor, [ed, badExecute])
   assert.equal(result.ok, false)
+  assert.equal(result.code, ERR.BadSignature, result.logs)
   assert.equal(balance(vault), beforeBalance)
   assert.equal(state().next, 1n)
 })
