@@ -13,6 +13,11 @@ import {
   readVault, NETWORK, KIND, ERRORS, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, ORDER_LEN,
 } from '../sdk/index.mjs'
 
+/** Which build is under test: `npm test` checks devnet; `BLOXVAULT_NETWORK=mainnet npm test` checks mainnet. */
+const NET = NETWORK[process.env.BLOXVAULT_NETWORK ?? 'devnet']
+if (NET === undefined) throw new Error(`BLOXVAULT_NETWORK must be devnet or mainnet, got ${process.env.BLOXVAULT_NETWORK}`)
+const OTHER_NET = NET === NETWORK.mainnet ? NET : NETWORK.mainnet
+
 const SO = new URL('../program/target/deploy/bloxvault_v2.so', import.meta.url).pathname
 const SOL = 1_000_000_000n
 const UNIT = 1_000_000n // 6 decimals
@@ -85,7 +90,7 @@ before(async () => {
   svm.airdrop(executor.address, lamports(10n * SOL))
 })
 
-const orderFor = (v, f = {}) => encodeOrder({ network: NETWORK.devnet, program, vault: v.vault, number: 0n, expires: now() + 600n, kind: KIND.send, amount: SOL / 10n, fee: 1_000_000n, burnMint: v.mint, burn: 690n * UNIT, ...f })
+const orderFor = (v, f = {}) => encodeOrder({ network: NET, program, vault: v.vault, number: 0n, expires: now() + 600n, kind: KIND.send, amount: SOL / 10n, fee: 1_000_000n, burnMint: v.mint, burn: 690n * UNIT, ...f })
 const accountsOf = (v, extra = {}) => ({ vaultToken: v.vaultToken, tokenProgram: v.tokenProgram, ...extra })
 /** Both signatures, as the owner makes them, and the burn accounts the executor adds. */
 const run = (v, o, { burnAccounts = accountsOf(v), destinationToken = null } = {}) =>
